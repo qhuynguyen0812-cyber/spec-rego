@@ -1,12 +1,29 @@
-// L089-jwt-hs: io.jwt.verify_hs256, .verify_hs384, .verify_hs512. Its row is in DESIGN.md "Leaves". The seed's stub:
-// everything it registers throws this leaf's not-implemented RegoError; the leaf's pull request replaces it whole.
-
-import { notImplemented } from '../core/errors.js';
+// The signed input is the original pair of encoded sections, including the dot.
+// Verification checks the MAC only. Interpreting the claims is a separate operation.
+import { decodedSection, sectionBytes, sections } from '../core/jwt-token.js';
+import { operandOf } from '../core/operands.js';
 import { defineBuiltin } from '../core/registry.js';
+import { hmac } from './hmac.js';
 
-const LEAF = 'L089-jwt-hs';
-const stub = () => notImplemented(LEAF);
+function matches(actual, expected) {
+  if (actual.length !== expected.length) return false;
+  let difference = 0;
+  for (let i = 0; i < expected.length; i++) difference |= actual[i] ^ expected[i];
+  return difference === 0;
+}
 
-defineBuiltin('io.jwt.verify_hs256', { fn: stub });
-defineBuiltin('io.jwt.verify_hs384', { fn: stub });
-defineBuiltin('io.jwt.verify_hs512', { fn: stub });
+for (const bits of [256, 384, 512]) {
+  const name = 'io.jwt.verify_hs' + bits;
+  defineBuiltin(name, {
+    fn([jwt, key], ctx) {
+      const token = operandOf(name, 1, jwt, 'string');
+      const secret = operandOf(name, 2, key, 'string');
+      const [header, payload, signature] = sections(name, token);
+      // Validate the encoding before extracting bytes. A string conversion
+      // would lose arbitrary binary data in a MAC.
+      decodedSection(ctx, signature, '');
+      const expected = hmac('sha' + bits, secret, header + '.' + payload);
+      return matches(sectionBytes(signature), expected);
+    },
+  });
+}
